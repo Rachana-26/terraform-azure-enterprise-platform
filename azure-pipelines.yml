@@ -6,43 +6,98 @@ pool:
 
 variables:
   TF_VERSION: "1.9.8"
+  SERVICE_CONNECTION: "terraform-azure-sp"
+  SUBSCRIPTION_ID: "a94d3d99-033d-43f4-8a56-1bdd97d30012"
 
-steps:
-  - script: |
-      wget https://releases.hashicorp.com/terraform/$(TF_VERSION)/terraform_$(TF_VERSION)_linux_amd64.zip
-      unzip terraform_$(TF_VERSION)_linux_amd64.zip
-      sudo mv terraform /usr/local/bin/
-      terraform version
-    displayName: "Install Terraform"
+stages:
+  - stage: ValidateAndPlan
+    displayName: "1. Init, Validate & Plan"
+    jobs:
+      - job: Plan
+        displayName: "Terraform Plan"
+        steps:
+          - checkout: self
 
-  - task: AzureCLI@2
-    displayName: "Terraform Init"
-    inputs:
-      azureSubscription: "terraform-azure-sp"
-      scriptType: bash
-      scriptLocation: inlineScript
-      addSpnToEnvironment: true
-      workingDirectory: "$(System.DefaultWorkingDirectory)"
-      inlineScript: |
-        terraform init -input=false
+          - script: |
+              wget -q https://releases.hashicorp.com/terraform/$(TF_VERSION)/terraform_$(TF_VERSION)_linux_amd64.zip
+              unzip -q terraform_$(TF_VERSION)_linux_amd64.zip
+              sudo mv terraform /usr/local/bin/
+              terraform version
+            displayName: "Install Terraform"
 
-  - script: |
-      terraform fmt -check -recursive
-    displayName: "Terraform Format Check"
-    workingDirectory: "$(System.DefaultWorkingDirectory)"
+          - script: |
+              terraform fmt -check -recursive
+            displayName: "Terraform Format Check"
 
-  - script: |
-      terraform validate
-    displayName: "Terraform Validate"
-    workingDirectory: "$(System.DefaultWorkingDirectory)"
+          - task: AzureCLI@2
+            displayName: "Terraform Init, Validate & Plan"
+            inputs:
+              azureSubscription: "$(SERVICE_CONNECTION)"
+              scriptType: bash
+              scriptLocation: inlineScript
+              addSpnToEnvironment: true
+              inlineScript: |
+                export ARM_USE_OIDC=true
+                export ARM_CLIENT_ID=$servicePrincipalId
+                export ARM_TENANT_ID=$tenantId
+                export ARM_SUBSCRIPTION_ID=$(SUBSCRIPTION_ID)
+                export ARM_OIDC_TOKEN=$idToken
 
-  - task: AzureCLI@2
-    displayName: "Terraform Plan"
-    inputs:
-      azureSubscription: "terraform-azure-sp"
-      scriptType: bash
-      scriptLocation: inlineScript
-      addSpnToEnvironment: true
-      workingDirectory: "$(System.DefaultWorkingDirectory)"
-      inlineScript: |
-        terraform plan -input=false -var-file="environments/prod.tfvars"
+                terraform init -input=false
+                terraform validate
+                terraform plan -input=false -var-file="environments/prod.tfvars" -out=tfplan
+            env:
+              TF_VAR_admin_ssh_public_key: $(ADMIN_SSH_PUBLIC_KEY)
+
+          - publish: $(System.DefaultWorkingDirectory)/tfplan
+            artifact: tfplan
+            displayName: "Publish Terraform Plan"
+
+  - stage: ApproveAndApply
+    displayName: "2. Manual Approval & Apply"
+    dependsOn: ValidateAndPlan
+    condition: succeeded()
+    jobs:
+      - job: ManualApproval
+        displayName: "Manual Approval Gate"
+        pool: server
+        steps:
+          - task: ManualValidation@0
+            timeoutInMinutes: 60
+            inputs:
+              instructions: "Review the Terraform Plan output before approving production deployment."
+              onTimeout: "reject"
+
+      - job: Apply
+        displayName: "Terraform Apply"
+        dependsOn: ManualApproval
+        steps:
+          - checkout: self
+
+          - download: current
+            artifact: tfplan
+
+          - script: |
+              wget -q https://releases.hashicorp.com/terraform/$(TF_VERSION)/terraform_$(TF_VERSION)_linux_amd64.zip
+              unzip -q terraform_$(TF_VERSION)_linux_amd64.zip
+              sudo mv terraform /usr/local/bin/
+            displayName: "Install Terraform"
+
+          - task: AzureCLI@2
+            displayName: "Terraform Init & Apply"
+            inputs:
+              azureSubscription: "$(SERVICE_CONNECTION)"
+              scriptType: bash
+              scriptLocation: inlineScript
+              addSpnToEnvironment: true
+              inlineScript: |
+                export ARM_USE_OIDC=true
+                export ARM_CLIENT_ID=$servicePrincipalId
+                export ARM_TENANT_ID=$tenantId
+                export ARM_SUBSCRIPTION_ID=$(SUBSCRIPTION_ID)
+                export ARM_OIDC_TOKEN=$idToken
+
+                terraform init -input=false
+                terraform apply -input=false -auto-approve $(Pipeline.Workspace)/tfplan/tfplan
+            env:
+              TF_VAR_admin_ssh_public_key: $(ADMIN_SSH_PUBLIC_KEY)
