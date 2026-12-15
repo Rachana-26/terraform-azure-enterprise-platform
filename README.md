@@ -1,5 +1,3 @@
-$readmeContent = @'
-
 # Enterprise Multi-Tier Azure Cloud Platform (Terraform + Azure DevOps OIDC)
 
 A modular, production-patterned Infrastructure as Code (IaC) platform that provisions and governs a multi-tier Microsoft Azure environment using **Terraform 1.15.6**, **Azure Blob Storage remote state with Microsoft Entra ID RBAC**, and a **multi-stage Azure DevOps YAML CI/CD pipeline** authenticated via **Zero-Trust OpenID Connect (OIDC)** federated credentials.
