@@ -53,3 +53,7 @@ flowchart LR
     S2 -->|Provisions| Azure
     S3 -.->|Teardown| Azure
 ```
+
+git add README.md
+git commit -m "docs: expand README with module specs, security architecture, and troubleshooting"
+git push origin main
