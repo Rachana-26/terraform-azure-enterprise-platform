@@ -1,12 +1,22 @@
-@'
+$readmeContent = @'
 
 # Enterprise Multi-Tier Azure Cloud Platform (Terraform + Azure DevOps OIDC)
 
-Modular Infrastructure as Code (IaC) platform provisioning a multi-tier Microsoft Azure environment using **Terraform 1.15.6**, **Azure Blob Storage remote state with Entra ID RBAC**, and a **multi-stage Azure DevOps YAML pipeline** authenticated via **Zero-Trust OpenID Connect (OIDC)** federated credentials.
+A modular, production-patterned Infrastructure as Code (IaC) platform that provisions and governs a multi-tier Microsoft Azure environment using **Terraform 1.15.6**, **Azure Blob Storage remote state with Microsoft Entra ID RBAC**, and a **multi-stage Azure DevOps YAML CI/CD pipeline** authenticated via **Zero-Trust OpenID Connect (OIDC)** federated credentials.
 
 ---
 
-## Architecture & CI/CD Delivery Flow
+## Project Overview & Problem Statement
+
+Manual cloud provisioning and CI/CD pipelines relying on long-lived Service Principal client secrets introduce configuration drift, secret rotation overhead, and credential leakage risk. This project solves those challenges by implementing:
+
+1. **Zero-Trust Secretless Authentication:** Federated Workload Identity (`OIDC`) between Azure DevOps and Microsoft Entra ID—eliminating stored client secrets or certificates.
+2. **Modular Multi-Tier Architecture:** Six composable Terraform modules (`network`, `compute`, `security`, `acr`, `monitor`, `alerts`) orchestrated cleanly through root inputs and cross-module outputs.
+3. **Governed Delivery Lifecycle:** Automated formatting, validation, and plan artifact generation followed by a mandatory human approval gate (`ManualValidation@0`) before production apply, plus an on-demand gated teardown stage for cost control.
+
+---
+
+## End-to-End Architecture & CI/CD Delivery Flow
 
 ```mermaid
 flowchart LR
@@ -17,12 +27,12 @@ flowchart LR
     subgraph ADO["Azure DevOps CI/CD Pipeline"]
         S1["Stage 1: Init, Validate & Plan\n(fmt, validate, plan -> tfplan)"]
         Gate["Stage 2: ManualValidation@0\n(Production Approval Gate)"]
-        S2["Stage 2: Terraform Apply\n(Consumes tfplan artifact)"]
+        S2["Stage 2: Terraform Apply\n(Consumes immutable tfplan)"]
         S3["Stage 3: Parameterized Destroy\n(Optional teardown gate)"]
         S1 --> Gate --> S2
     end
 
-    subgraph Auth["Zero-Trust Identity & State"]
+    subgraph Auth["Zero-Trust Identity & Remote State"]
         OIDC["Entra ID Federated Identity\n(OIDC Token Exchange - No Stored Secrets)"]
         State["Azure Storage Account\n(tfstate blob + Entra RBAC)"]
     end
@@ -42,5 +52,4 @@ flowchart LR
     S1 <-->|State lock & read| State
     S2 -->|Provisions| Azure
     S3 -.->|Teardown| Azure
-
 ```
