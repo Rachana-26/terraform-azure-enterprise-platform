@@ -43,7 +43,8 @@ stages:
                 export ARM_SUBSCRIPTION_ID=$(SUBSCRIPTION_ID)
                 export ARM_OIDC_TOKEN=$idToken
 
-                terraform init -input=false
+                set -e
+                terraform init -input=false -reconfigure
                 terraform validate
                 terraform plan -input=false -var-file="environments/prod.tfvars" -out=tfplan
             env:
@@ -97,7 +98,8 @@ stages:
                 export ARM_SUBSCRIPTION_ID=$(SUBSCRIPTION_ID)
                 export ARM_OIDC_TOKEN=$idToken
 
-                terraform init -input=false
+                set -e
+                terraform init -input=false -reconfigure
                 terraform apply -input=false -auto-approve $(Pipeline.Workspace)/tfplan/tfplan
             env:
               TF_VAR_admin_ssh_public_key: $(ADMIN_SSH_PUBLIC_KEY)
