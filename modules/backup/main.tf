@@ -5,7 +5,6 @@ resource "azurerm_recovery_services_vault" "vault" {
 
   sku = "Standard"
 
-  soft_delete_enabled = true
 }
 resource "azurerm_backup_policy_vm" "policy" {
   name                = "${var.environment}-daily-backup"

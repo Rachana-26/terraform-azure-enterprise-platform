@@ -1,252 +1,40 @@
-# Azure Enterprise Infrastructure Platform using Terraform
-
-## Project Overview
-
-This project demonstrates the design and implementation of a production-style Azure infrastructure using Terraform with reusable modules, remote state management, and Azure DevOps CI/CD.
-
-The infrastructure follows Infrastructure as Code (IaC) principles to automate Azure resource provisioning, improve consistency, reduce manual effort, and provide a scalable foundation for enterprise cloud environments.
-
----
-
-# Business Problem
-
-Many organizations provision Azure resources manually through the Azure Portal.
-
-This approach leads to:
-
-- Inconsistent deployments
-- Human configuration errors
-- No version control
-- Slow infrastructure provisioning
-- Difficult disaster recovery
-- Security risks from manual secret handling
-- Lack of standardized infrastructure
-
----
-
-# Solution
-
-A reusable Terraform platform was built to automate Azure infrastructure deployment.
-
-The solution provides:
-
-- Modular Infrastructure as Code
-- Remote Terraform State
-- Secure Secret Management
-- Multiple Virtual Machine Deployment
-- Azure Container Registry
-- Managed Identity
-- Azure Key Vault
-- Azure Monitoring
-- Backup
-- Azure DevOps CI/CD Pipeline
-
----
-
-# Technologies Used
-
-## Cloud
-
-- Microsoft Azure
-
-## Infrastructure as Code
-
-- Terraform
-
-## CI/CD
-
-- Azure DevOps Pipelines
-
-## Source Control
-
-- Git
-- GitHub
-
-## Operating System
-
-- Ubuntu Linux
-
-## Container Platform
-
-- Docker
-
-## Container Registry
-
-- Azure Container Registry (ACR)
-
-## Security
-
-- Azure Key Vault
-- Managed Identity
-
-## Monitoring
-
-- Azure Monitor
-- Log Analytics Workspace
-
-## Backup
-
-- Azure Recovery Services Vault
-
----
-## Architecture diagram
-
-<img width="1536" height="1024" alt="terraform mult infra" src="https://github.com/user-attachments/assets/d12b89ad-8538-43a3-818d-ecb26d8183fc" />
-
-
-# Features Implemented
-
-## Infrastructure
-
-- Azure Resource Group
-- Virtual Network
-- Subnets
-- Network Security Groups
-
-## Compute
-
-- Ubuntu Linux Virtual Machine
-- Finance Linux Virtual Machine
-- Automatic Docker installation
-
-## Storage
-
-- Azure Storage Account
-
-## Security
-
-- Azure Key Vault
-- Managed Identity
-- Key Vault Secret
-
-## Containers
-
-- Azure Container Registry
-- Docker
-
-## Monitoring
-
-- Log Analytics Workspace
-- Azure Monitor Alerts
-
-## Backup
-
-- Recovery Services Vault
-- VM Backup Policy
-
-## CI/CD
-
-Azure DevOps Pipeline performs:
-
-- Terraform Init
-- Terraform Format Validation
-- Terraform Validate
-- Terraform Plan
-
-Infrastructure deployment is validated before any changes are applied.
-
----
-
-# Multiple VM Deployment
-
-The project demonstrates reusable Terraform modules.
-
-Instead of duplicating Terraform code, the existing Compute Module was reused to provision an additional Finance Virtual Machine.
-
-This follows enterprise Infrastructure as Code best practices.
-
----
-
-# Remote Backend
-
-Terraform state is stored remotely using an Azure Storage Account.
-
-Benefits:
-
-- Centralized state management
-- Team collaboration
-- State locking
-- Version consistency
-
----
-
-# Security
-
-The project implements several Azure security best practices.
-
-- Managed Identity
-- Azure Key Vault
-- Secrets stored in Key Vault
-- Remote Backend
-- Infrastructure Version Control
-
-> **Note:** Hardcoded secrets are used only for demonstration purposes during development. In a production environment, secrets should be supplied through Azure DevOps secure pipeline variables or Azure Key Vault rather than committed to source code.
-
----
-
-# CI/CD Pipeline
-
-Azure DevOps Pipeline executes the following stages:
-
-1. Install Terraform
-2. Terraform Init
-3. Terraform Format Check
-4. Terraform Validate
-5. Terraform Plan
-
-This ensures infrastructure quality before deployment.
-
----
-# Validation
-
-Infrastructure was validated using:
-
-```bash
-terraform fmt
-terraform validate
-terraform plan
-terraform apply
+# Zero-Trust Azure Enterprise Infrastructure Platform (Terraform & OIDC)
+
+Production-grade, modular Infrastructure as Code (IaC) platform provisioning a segmented, zero-trust Microsoft Azure environment (`germanywestcentral`) with automated Checkov security scanning, Entra ID remote state locking, and OIDC-authenticated Azure DevOps CI/CD delivery.
+
+## Architecture Diagram
+
+<img width="1536" height="1024" alt="Azure Zero-Trust Architecture" src="https://github.com/user-attachments/assets/d12b89ad-8538-43a3-818d-ecb26d8183fc" />
+
+## Key Engineering & Security Decisions
+
+- **Zero-Trust Compute & Network Segmentation:** Virtual machines deploy with **no Public IP addresses**, enforce SSH public-key authentication (`disable_password_authentication = true`), enable host-level disk encryption, and isolate workloads across dedicated `web` (`10.0.1.0/24`), `app` (`10.0.2.0/24`), and `db` (`10.0.3.0/24`) subnets.
+- **Modern Azure Key Vault & RBAC:** Configured with `rbac_authorization_enabled = true` (eliminating legacy access policies), `purge_protection_enabled = true`, and `public_network_access_enabled = false`, granting least-privilege `Key Vault Secrets User` access to a User-Assigned Managed Identity.
+- **Passwordless CI/CD & State Backend (OIDC):** Both the Azure DevOps pipeline (`AzureCLI@2` with Workload Identity Federation) and the Azure Storage remote backend (`use_azuread_auth = true`, `use_oidc = true`) authenticate via short-lived Entra ID tokens—zero static client secrets or storage account keys exist in code or pipeline variables.
+- **Shift-Left Security & Gated Production Delivery:** Pull requests trigger `terraform fmt`, `terraform validate`, and `Checkov` static security analysis before publishing an immutable `.tfplan` artifact for manual approval in the `production` environment.
+- **GDPR & FinOps Governance:** Deployed in `germanywestcentral` (Frankfurt) with standardized governance tagging (`environment`, `owner`, `managed_by`, `compliance`).
+
+## Repository Structure
+
+```text
+├── azure-pipelines.yml       # Two-stage OIDC CI/CD pipeline (Scan/Plan -> Gated Apply)
+├── backend.tf                # Partial Entra ID / OIDC remote state configuration
+├── main.tf                   # Root orchestration across modular infrastructure layers
+├── provider.tf               # AzureRM provider (~> 4.0) configuration
+├── environments/
+│   ├── dev.tfvars
+│   ├── test.tfvars
+│   └── prod.tfvars
+├── modules/
+│   ├── acr/                  # Azure Container Registry
+│   ├── alerts/               # Azure Monitor metric alerts
+│   ├── backup/               # Recovery Services Vault & VM backup policies
+│   ├── compute/              # Hardened Ubuntu 24.04 LTS VMs with Azure Monitor Agent
+│   ├── identity/             # User-Assigned Managed Identity
+│   ├── monitor/              # Log Analytics Workspace
+│   ├── networking/           # Virtual Network & multi-tier subnet segmentation
+│   ├── security/             # NSGs, Key Vault (RBAC), and role assignments
+│   └── storage/              # Azure Storage Account
+└── scripts/
+    └── install-docker.sh     # Automated container runtime bootstrap
 ```
-
-Azure DevOps Pipeline was also used to validate the Terraform configuration.
-
----
-
-# Screenshots
-
-Add screenshots of:
-
-- Azure Resource Group
-<img width="1045" height="780" alt="image" src="https://github.com/user-attachments/assets/15121efa-6cc2-4c83-9ed1-6fc2dee78782" />
-
-- Virtual Machines
-- <img width="1431" height="348" alt="image" src="https://github.com/user-attachments/assets/88249117-4cb4-445e-9078-4d4d0e1eecd0" />
-
-- Azure DevOps Pipeline
-- 
-- GitHub Repository
-
----
-
-# Future Enhancements
-
-- Azure Kubernetes Service (AKS)
-- Private Endpoints
-- Application Gateway
-- Azure Firewall
-- Diagnostic Settings
-- Auto Scaling
-- Multiple Environments (Dev/Test/Prod)
-- Terraform Workspaces
-- GitHub Actions Pipeline
-
----
-# Author
-
-**Rachana AB **
-
-Azure Cloud Engineer | Terraform | Azure DevOps | Infrastructure as Code
-
-GitHub: 
-
-LinkedIn:
