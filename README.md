@@ -1,40 +1,46 @@
-# Zero-Trust Azure Enterprise Infrastructure Platform (Terraform & OIDC)
+@'
 
-Production-grade, modular Infrastructure as Code (IaC) platform provisioning a segmented, zero-trust Microsoft Azure environment (`germanywestcentral`) with automated Checkov security scanning, Entra ID remote state locking, and OIDC-authenticated Azure DevOps CI/CD delivery.
+# Enterprise Multi-Tier Azure Cloud Platform (Terraform + Azure DevOps OIDC)
 
-## Architecture Diagram
+Modular Infrastructure as Code (IaC) platform provisioning a multi-tier Microsoft Azure environment using **Terraform 1.15.6**, **Azure Blob Storage remote state with Entra ID RBAC**, and a **multi-stage Azure DevOps YAML pipeline** authenticated via **Zero-Trust OpenID Connect (OIDC)** federated credentials.
 
-<img width="1536" height="1024" alt="Azure Zero-Trust Architecture" src="https://github.com/user-attachments/assets/d12b89ad-8538-43a3-818d-ecb26d8183fc" />
+---
 
-## Key Engineering & Security Decisions
+## Architecture & CI/CD Delivery Flow
 
-- **Zero-Trust Compute & Network Segmentation:** Virtual machines deploy with **no Public IP addresses**, enforce SSH public-key authentication (`disable_password_authentication = true`), enable host-level disk encryption, and isolate workloads across dedicated `web` (`10.0.1.0/24`), `app` (`10.0.2.0/24`), and `db` (`10.0.3.0/24`) subnets.
-- **Modern Azure Key Vault & RBAC:** Configured with `rbac_authorization_enabled = true` (eliminating legacy access policies), `purge_protection_enabled = true`, and `public_network_access_enabled = false`, granting least-privilege `Key Vault Secrets User` access to a User-Assigned Managed Identity.
-- **Passwordless CI/CD & State Backend (OIDC):** Both the Azure DevOps pipeline (`AzureCLI@2` with Workload Identity Federation) and the Azure Storage remote backend (`use_azuread_auth = true`, `use_oidc = true`) authenticate via short-lived Entra ID tokens—zero static client secrets or storage account keys exist in code or pipeline variables.
-- **Shift-Left Security & Gated Production Delivery:** Pull requests trigger `terraform fmt`, `terraform validate`, and `Checkov` static security analysis before publishing an immutable `.tfplan` artifact for manual approval in the `production` environment.
-- **GDPR & FinOps Governance:** Deployed in `germanywestcentral` (Frankfurt) with standardized governance tagging (`environment`, `owner`, `managed_by`, `compliance`).
+```mermaid
+flowchart LR
+    subgraph Dev["Developer & Source Control"]
+        GH["GitHub Repository\n(main branch)"]
+    end
 
-## Repository Structure
+    subgraph ADO["Azure DevOps CI/CD Pipeline"]
+        S1["Stage 1: Init, Validate & Plan\n(fmt, validate, plan -> tfplan)"]
+        Gate["Stage 2: ManualValidation@0\n(Production Approval Gate)"]
+        S2["Stage 2: Terraform Apply\n(Consumes tfplan artifact)"]
+        S3["Stage 3: Parameterized Destroy\n(Optional teardown gate)"]
+        S1 --> Gate --> S2
+    end
 
-```text
-├── azure-pipelines.yml       # Two-stage OIDC CI/CD pipeline (Scan/Plan -> Gated Apply)
-├── backend.tf                # Partial Entra ID / OIDC remote state configuration
-├── main.tf                   # Root orchestration across modular infrastructure layers
-├── provider.tf               # AzureRM provider (~> 4.0) configuration
-├── environments/
-│   ├── dev.tfvars
-│   ├── test.tfvars
-│   └── prod.tfvars
-├── modules/
-│   ├── acr/                  # Azure Container Registry
-│   ├── alerts/               # Azure Monitor metric alerts
-│   ├── backup/               # Recovery Services Vault & VM backup policies
-│   ├── compute/              # Hardened Ubuntu 24.04 LTS VMs with Azure Monitor Agent
-│   ├── identity/             # User-Assigned Managed Identity
-│   ├── monitor/              # Log Analytics Workspace
-│   ├── networking/           # Virtual Network & multi-tier subnet segmentation
-│   ├── security/             # NSGs, Key Vault (RBAC), and role assignments
-│   └── storage/              # Azure Storage Account
-└── scripts/
-    └── install-docker.sh     # Automated container runtime bootstrap
+    subgraph Auth["Zero-Trust Identity & State"]
+        OIDC["Entra ID Federated Identity\n(OIDC Token Exchange - No Stored Secrets)"]
+        State["Azure Storage Account\n(tfstate blob + Entra RBAC)"]
+    end
+
+    subgraph Azure["Azure Production Resource Group (centralindia)"]
+        Net["Networking Module\n(VNet, Subnets, NSGs)"]
+        Comp["Compute Module\n(Linux VMs, NICs, SSH)"]
+        Sec["Security Module\n(Azure Key Vault)"]
+        ACR["Container Registry\n(Azure ACR)"]
+        Mon["Observability Modules\n(Log Analytics + Metric Alerts)"]
+    end
+
+    GH -->|Push trigger| S1
+    S1 <-->|Federated token| OIDC
+    S2 <-->|Federated token| OIDC
+    S3 <-->|Federated token| OIDC
+    S1 <-->|State lock & read| State
+    S2 -->|Provisions| Azure
+    S3 -.->|Teardown| Azure
+
 ```

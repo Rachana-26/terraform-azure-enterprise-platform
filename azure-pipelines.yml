@@ -1,5 +1,12 @@
+@'
 trigger:
-  - main
+- main
+
+parameters:
+- name: destroyInfrastructure
+  displayName: "Destroy Infrastructure (Tears down prod resources after approval)"
+  type: boolean
+  default: false
 
 pool:
   vmImage: "ubuntu-latest"
@@ -10,106 +17,159 @@ variables:
   SUBSCRIPTION_ID: "a94d3d99-033d-43f4-8a56-1bdd97d30012"
 
 stages:
-  - stage: ValidateAndPlan
-    displayName: "1. Init, Validate & Plan"
-    jobs:
-      - job: Plan
-        displayName: "Terraform Plan"
-        steps:
-          - checkout: self
+- stage: ValidateAndPlan
+  displayName: "1. Init, Validate & Plan"
+  condition: eq('${{ parameters.destroyInfrastructure }}', false)
+  jobs:
+  - job: Plan
+    displayName: "Terraform Plan"
+    steps:
+    - checkout: self
 
-          - script: |
-              wget -q https://releases.hashicorp.com/terraform/$(TF_VERSION)/terraform_$(TF_VERSION)_linux_amd64.zip
-              unzip -q terraform_$(TF_VERSION)_linux_amd64.zip
-              sudo mv terraform /usr/local/bin/
-              terraform version
-            displayName: "Install Terraform"
+    - script: |
+        wget -q https://releases.hashicorp.com/terraform/$(TF_VERSION)/terraform_$(TF_VERSION)_linux_amd64.zip
+        unzip -q terraform_$(TF_VERSION)_linux_amd64.zip
+        sudo mv terraform /usr/local/bin/
+        terraform version
+      displayName: "Install Terraform"
 
-          - script: |
-              terraform fmt -check -recursive
-            displayName: "Terraform Format Check"
+    - script: |
+        terraform fmt -check -recursive
+      displayName: "Terraform Format Check"
 
-          - task: AzureCLI@2
-            displayName: "Terraform Init, Validate & Plan"
-            inputs:
-              azureSubscription: "$(SERVICE_CONNECTION)"
-              scriptType: bash
-              scriptLocation: inlineScript
-              addSpnToEnvironment: true
-              inlineScript: |
-                export ARM_USE_OIDC=true
-                export ARM_CLIENT_ID=$servicePrincipalId
-                export ARM_TENANT_ID=$tenantId
-                export ARM_SUBSCRIPTION_ID=$(SUBSCRIPTION_ID)
-                export ARM_OIDC_TOKEN=$idToken
+    - task: AzureCLI@2
+      displayName: "Terraform Init, Validate & Plan"
+      inputs:
+        azureSubscription: "$(SERVICE_CONNECTION)"
+        scriptType: bash
+        scriptLocation: inlineScript
+        addSpnToEnvironment: true
+        inlineScript: |
+          set -e
+          export ARM_USE_OIDC=true
+          export ARM_CLIENT_ID=$servicePrincipalId
+          export ARM_TENANT_ID=$tenantId
+          export ARM_SUBSCRIPTION_ID=$(SUBSCRIPTION_ID)
+          export ARM_OIDC_TOKEN=$idToken
 
-                set -e
-                terraform init -input=false -reconfigure \
-                  -backend-config="resource_group_name=rg-tfstate" \
-                  -backend-config="storage_account_name=tfstaterab2026dec09" \
-                  -backend-config="container_name=tfstate" \
-                  -backend-config="key=prod.terraform.tfstate" \
-                  -backend-config="use_azuread_auth=true"
-                terraform validate
-                terraform plan -input=false -var-file="environments/prod.tfvars" -out=tfplan
-            env:
-              TF_VAR_admin_ssh_public_key: $(ADMIN_SSH_PUBLIC_KEY)
+          terraform init -input=false -reconfigure \
+            -backend-config="resource_group_name=rg-tfstate" \
+            -backend-config="storage_account_name=tfstaterab2026dec09" \
+            -backend-config="container_name=tfstate" \
+            -backend-config="key=prod.terraform.tfstate" \
+            -backend-config="use_azuread_auth=true"
+          terraform validate
+          terraform plan -input=false -var-file="environments/prod.tfvars" -out=tfplan
+      env:
+        TF_VAR_admin_ssh_public_key: $(ADMIN_SSH_PUBLIC_KEY)
 
-          - publish: $(System.DefaultWorkingDirectory)/tfplan
-            artifact: tfplan
-            displayName: "Publish Terraform Plan"
+    - publish: $(System.DefaultWorkingDirectory)/tfplan
+      artifact: tfplan
+      displayName: "Publish Terraform Plan"
 
-  - stage: ApproveAndApply
-    displayName: "2. Manual Approval & Apply"
-    dependsOn: ValidateAndPlan
-    condition: succeeded()
-    jobs:
-      - job: ManualApproval
-        displayName: "Manual Approval Gate"
-        pool: server
-        steps:
-          - task: ManualValidation@0
-            timeoutInMinutes: 60
-            inputs:
-              instructions: "Review the Terraform Plan output before approving production deployment."
-              onTimeout: "reject"
+- stage: ApproveAndApply
+  displayName: "2. Manual Approval & Apply"
+  dependsOn: ValidateAndPlan
+  condition: and(succeeded(), eq('${{ parameters.destroyInfrastructure }}', false))
+  jobs:
+  - job: ManualApproval
+    displayName: "Manual Approval Gate"
+    pool: server
+    steps:
+    - task: ManualValidation@0
+      timeoutInMinutes: 60
+      inputs:
+        instructions: "Review the Terraform Plan output before approving production deployment."
+        onTimeout: "reject"
 
-      - job: Apply
-        displayName: "Terraform Apply"
-        dependsOn: ManualApproval
-        steps:
-          - checkout: self
+  - job: Apply
+    displayName: "Terraform Apply"
+    dependsOn: ManualApproval
+    steps:
+    - checkout: self
 
-          - download: current
-            artifact: tfplan
+    - download: current
+      artifact: tfplan
 
-          - script: |
-              wget -q https://releases.hashicorp.com/terraform/$(TF_VERSION)/terraform_$(TF_VERSION)_linux_amd64.zip
-              unzip -q terraform_$(TF_VERSION)_linux_amd64.zip
-              sudo mv terraform /usr/local/bin/
-            displayName: "Install Terraform"
+    - script: |
+        wget -q https://releases.hashicorp.com/terraform/$(TF_VERSION)/terraform_$(TF_VERSION)_linux_amd64.zip
+        unzip -q terraform_$(TF_VERSION)_linux_amd64.zip
+        sudo mv terraform /usr/local/bin/
+      displayName: "Install Terraform"
 
-          - task: AzureCLI@2
-            displayName: "Terraform Init & Apply"
-            inputs:
-              azureSubscription: "$(SERVICE_CONNECTION)"
-              scriptType: bash
-              scriptLocation: inlineScript
-              addSpnToEnvironment: true
-              inlineScript: |
-                export ARM_USE_OIDC=true
-                export ARM_CLIENT_ID=$servicePrincipalId
-                export ARM_TENANT_ID=$tenantId
-                export ARM_SUBSCRIPTION_ID=$(SUBSCRIPTION_ID)
-                export ARM_OIDC_TOKEN=$idToken
+    - task: AzureCLI@2
+      displayName: "Terraform Init & Apply"
+      inputs:
+        azureSubscription: "$(SERVICE_CONNECTION)"
+        scriptType: bash
+        scriptLocation: inlineScript
+        addSpnToEnvironment: true
+        inlineScript: |
+          set -e
+          export ARM_USE_OIDC=true
+          export ARM_CLIENT_ID=$servicePrincipalId
+          export ARM_TENANT_ID=$tenantId
+          export ARM_SUBSCRIPTION_ID=$(SUBSCRIPTION_ID)
+          export ARM_OIDC_TOKEN=$idToken
 
-                set -e
-                terraform init -input=false -reconfigure \
-                  -backend-config="resource_group_name=rg-tfstate" \
-                  -backend-config="storage_account_name=tfstaterab2026dec09" \
-                  -backend-config="container_name=tfstate" \
-                  -backend-config="key=prod.terraform.tfstate" \
-                  -backend-config="use_azuread_auth=true"
-                terraform apply -input=false -auto-approve $(Pipeline.Workspace)/tfplan/tfplan
-            env:
-              TF_VAR_admin_ssh_public_key: $(ADMIN_SSH_PUBLIC_KEY)
+          terraform init -input=false -reconfigure \
+            -backend-config="resource_group_name=rg-tfstate" \
+            -backend-config="storage_account_name=tfstaterab2026dec09" \
+            -backend-config="container_name=tfstate" \
+            -backend-config="key=prod.terraform.tfstate" \
+            -backend-config="use_azuread_auth=true"
+          terraform apply -input=false -auto-approve $(Pipeline.Workspace)/tfplan/tfplan
+      env:
+        TF_VAR_admin_ssh_public_key: $(ADMIN_SSH_PUBLIC_KEY)
+
+- stage: DestroyInfrastructure
+  displayName: "3. Manual Approval & Destroy"
+  condition: eq('${{ parameters.destroyInfrastructure }}', true)
+  jobs:
+  - job: ConfirmDestroy
+    displayName: "Confirm Teardown Gate"
+    pool: server
+    steps:
+    - task: ManualValidation@0
+      timeoutInMinutes: 60
+      inputs:
+        instructions: "WARNING: Approving this gate will destroy all production infrastructure in Azure."
+        onTimeout: "reject"
+
+  - job: Destroy
+    displayName: "Terraform Destroy"
+    dependsOn: ConfirmDestroy
+    steps:
+    - checkout: self
+
+    - script: |
+        wget -q https://releases.hashicorp.com/terraform/$(TF_VERSION)/terraform_$(TF_VERSION)_linux_amd64.zip
+        unzip -q terraform_$(TF_VERSION)_linux_amd64.zip
+        sudo mv terraform /usr/local/bin/
+      displayName: "Install Terraform"
+
+    - task: AzureCLI@2
+      displayName: "Terraform Init & Destroy"
+      inputs:
+        azureSubscription: "$(SERVICE_CONNECTION)"
+        scriptType: bash
+        scriptLocation: inlineScript
+        addSpnToEnvironment: true
+        inlineScript: |
+          set -e
+          export ARM_USE_OIDC=true
+          export ARM_CLIENT_ID=$servicePrincipalId
+          export ARM_TENANT_ID=$tenantId
+          export ARM_SUBSCRIPTION_ID=$(SUBSCRIPTION_ID)
+          export ARM_OIDC_TOKEN=$idToken
+
+          terraform init -input=false -reconfigure \
+            -backend-config="resource_group_name=rg-tfstate" \
+            -backend-config="storage_account_name=tfstaterab2026dec09" \
+            -backend-config="container_name=tfstate" \
+            -backend-config="key=prod.terraform.tfstate" \
+            -backend-config="use_azuread_auth=true"
+          terraform destroy -input=false -var-file="environments/prod.tfvars" -auto-approve
+      env:
+        TF_VAR_admin_ssh_public_key: $(ADMIN_SSH_PUBLIC_KEY)
+'@ | Set-Content -Path azure-pipelines.yml -Encoding utf8
